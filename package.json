@@ -8,7 +8,7 @@
   "scripts": {
     "start": "electron .",
     "sprites": "python3 tools/extract_frames.py",
-    "dist": "electron-builder --win portable nsis --x64",
+    "dist": "electron-builder --win portable nsis --x64 --publish never",
     "dist:zip": "electron-builder --win zip --x64"
   },
   "build": {
