@@ -656,8 +656,9 @@
   });
 
   window.addEventListener('pointerdown', (e) => {
+    trackMouse(e.clientX, e.clientY);
     if (e.button !== 0 || !hitTest(e.clientX, e.clientY)) return;
-    pressed = { x: e.clientX, y: e.clientY, offX: cat.x - e.clientX, offY: cat.y - e.clientY };
+    pressed = { x: e.clientX, y: e.clientY, offX: cat.x - e.clientX, offY: cat.y - e.clientY, touch: e.pointerType === 'touch' };
     document.body.classList.add('dragging');
   });
 
@@ -671,6 +672,8 @@
 
   function release(x, y, canClick) {
     const wasHeld = cat.state === 'held';
+    // a long press on a touch screen was petting, not a tap
+    const wasPetting = pressed.touch && cat.state === 'pet';
     pressed = null;
     document.body.classList.remove('dragging');
     if (wasHeld) {
@@ -678,13 +681,14 @@
       cat.vx = clamp(v.vx, -2500, 2500);
       cat.vy = clamp(v.vy, -2500, 2500);
       go('fall');
-    } else if (canClick) {
+    } else if (canClick && !wasPetting) {
       onClick();
     }
     setIgnore(!hitTest(x, y));
   }
 
   function onClick() {
+    hoverT = 0;
     const now = performance.now();
     clicks = clicks.filter((t) => now - t < 1500);
     clicks.push(now);
@@ -752,7 +756,8 @@
     if (cat.state !== 'sleep') cat.energy = Math.max(0, cat.energy - dt * 0.0016);
 
     // petting: the cursor resting on a cat that is not busy
-    const over = !pressed && hitTest(mouse.x, mouse.y);
+    // on a touch screen there is no hover: a finger resting on the cat pets it
+    const over = (!pressed || (pressed.touch && cat.state !== 'held')) && hitTest(mouse.x, mouse.y);
     hovering = over;
     // keep click-through in sync when the cat walks under (or away from) a still cursor
     if (!pressed) setIgnore(!over);
@@ -901,7 +906,11 @@
     document.head.appendChild(css);
     const hint = document.createElement('div');
     hint.className = 'hint';
-    hint.innerHTML = '<b>Paidi 🐾</b><br>Η γάτα ζει πάνω στη «γραμμή εργασιών». Κούνα γρήγορα το ποντίκι κοντά της για να το κυνηγήσει, ' +
+    const touch = matchMedia('(pointer: coarse)').matches;
+    hint.innerHTML = touch
+      ? '<b>Paidi 🐾</b><br>Πάτα πάνω της για να αντιδράσει, κράτα το δάχτυλο πάνω της για χάδι, σύρε την και πέτα την. ' +
+        'Σύρε γρήγορα το δάχτυλο κοντά στο κάτω μέρος για να το κυνηγήσει. Στα Windows τρέχει ως διάφανο παράθυρο πάνω από όλα.'
+      : '<b>Paidi 🐾</b><br>Η γάτα ζει πάνω στη «γραμμή εργασιών». Κούνα γρήγορα το ποντίκι κοντά της για να το κυνηγήσει, ' +
       'κάνε κλικ πάνω της, άφησε το ποντίκι ακίνητο πάνω της για χάδι, ή σύρε την και πέτα την. Στα Windows τρέχει ως διάφανο παράθυρο πάνω από όλα.';
     const bar = document.createElement('div');
     bar.className = 'bar';
@@ -911,7 +920,7 @@
       btn.onclick = () => handlers.command && handlers.command(cmd);
       bar.appendChild(btn);
     }
-    let size = 0.7;
+    let size = matchMedia('(pointer: coarse)').matches ? 0.9 : 0.7;
     const sizeBtn = document.createElement('button');
     sizeBtn.textContent = 'Μέγεθος';
     sizeBtn.onclick = () => {
@@ -928,7 +937,7 @@
     window.__dev = { send: (n, v) => handlers[n] && handlers[n](v) };
     setTimeout(() => {
       send();
-      handlers.settings && handlers.settings({ scale: 0.7, chase: true });
+      handlers.settings && handlers.settings({ scale: size, chase: true });
     }, 0);
     return shim;
   }
