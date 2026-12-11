@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'" />
+    <title>Paidi</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+      canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+      body.over-cat { cursor: grab; }
+      body.dragging { cursor: grabbing; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <script src="sprites.js"></script>
+    <script src="cat.js"></script>
+  </body>
+</html>

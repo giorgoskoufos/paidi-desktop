@@ -1,0 +1,42 @@
+{
+  "name": "paidi",
+  "productName": "Paidi",
+  "version": "1.0.0",
+  "description": "A little cat that lives on your Windows desktop",
+  "main": "app/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "sprites": "python3 tools/extract_frames.py",
+    "dist": "electron-builder --win portable nsis --x64",
+    "dist:zip": "electron-builder --win zip --x64"
+  },
+  "build": {
+    "appId": "dev.koufos.paidi",
+    "productName": "Paidi",
+    "files": [
+      "app/**/*"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "Paidi-${version}-portable.exe"
+    },
+    "nsis": {
+      "artifactName": "Paidi-${version}-setup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
