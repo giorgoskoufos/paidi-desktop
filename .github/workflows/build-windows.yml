@@ -51,6 +51,13 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
 
+      # Paidi-portable.exe has the same name in every release, so
+      # .../releases/latest/download/Paidi-portable.exe is always the newest
+      - name: Stable download name
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: cp dist/Paidi-*-portable.exe dist/Paidi-portable.exe
+
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
