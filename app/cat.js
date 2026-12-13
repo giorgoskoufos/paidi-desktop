@@ -21,11 +21,48 @@
   let chaseEnabled = true;
   let dpr = 1;
 
+  // A host that can move the window (Tauri) gets a window just big enough
+  // for the cat, which follows it around. Otherwise (Electron, the web demo)
+  // one window covers the whole screen. Positions are always world (screen)
+  // coordinates; `view` is the part of the world the window shows.
+  const movable = typeof api.place === 'function';
+  const view = { x: 0, y: 0, w: world.w, h: world.h };
+  const PAD = 14; // room under the cat's feet (sleeping cats sink a little)
+  let placed = '';
+
   function resize() {
     dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(world.w * dpr);
-    canvas.height = Math.round(world.h * dpr);
+    canvas.width = Math.round(view.w * dpr);
+    canvas.height = Math.round(view.h * dpr);
     dirty = true;
+  }
+
+  // Where the cat is drawn. In a moving window it is snapped to whole pixels,
+  // so it sits still inside the window and only the window moves.
+  const drawX = () => (movable ? Math.round(cat.x) : cat.x);
+  const drawY = () => (movable ? Math.round(cat.y) : cat.y);
+
+  function updateView() {
+    if (!movable) {
+      if (view.w !== world.w || view.h !== world.h) {
+        view.w = world.w;
+        view.h = world.h;
+        resize();
+      }
+      return;
+    }
+    const size = Math.ceil(Math.max(220, 280 * scale));
+    if (size !== view.w) {
+      view.w = view.h = size;
+      resize();
+    }
+    view.x = drawX() - Math.round(size / 2);
+    view.y = drawY() - (size - PAD);
+    const key = `${view.x},${view.y},${size}`;
+    if (key !== placed) {
+      placed = key;
+      api.place({ x: view.x, y: view.y, w: view.w, h: view.h });
+    }
   }
 
   // -------------------------------------------------------------- sprites
@@ -62,6 +99,7 @@
     facing: 1, // 1 = right, -1 = left (the sheet faces right)
     angle: 0, // tilt while held or thrown
     energy: rand(0.7, 0.95), // 0 = exhausted, 1 = fully rested
+    hunger: rand(0.2, 0.45), // 0 = full, 1 = starving
     // animation
     anim: 'idle',
     frame: 0,
@@ -142,6 +180,10 @@
     play: [[0, 400], [1, 260], [2, 240], [1, 240], [3, 300], [4, 300], [3, 240], [4, 260], [5, 500]],
     walk: [[0, 110], [1, 110], [2, 110], [3, 110], [4, 110], [5, 110]],
     run: [[0, 70], [1, 70], [2, 70], [3, 70], [4, 70], [5, 70]],
+    // a dedicated "eat" sprite plays all its frames; without one, the head-down
+    // frames of "stretch" stand in for it
+    eat: () => Array.from({ length: sprites.eat.frames }, (_, i) => [i, 170]),
+    eatFallback: [[0, 450], [1, 320], [0, 260], [1, 380], [2, 300], [1, 340]],
   };
 
   // ------------------------------------------------------- input state
@@ -164,6 +206,50 @@
   }
   function bang() {
     particles.push({ kind: 'text', text: '!', x: cat.x + 30 * scale * cat.facing, y: cat.y - 115 * scale, vx: 0, vy: -20, life: 0, max: 0.9 });
+  }
+
+  // ---------------------------------------------------------------- food
+  // A bowl the tray menu puts on the taskbar. fill: 1 = full, 0 = empty.
+  let food = null;
+  const EAT_TIME = 8; // seconds to empty a full bowl
+  const hasFood = () => !!food && food.fill > 0;
+  // from the cat's centre to its mouth, while eating (unscaled sprite px)
+  const mouthX = () => (sprites.eat ? 52 : 46) * scale;
+
+  function feed() {
+    if (hasFood()) return say('Νιάου!');
+    const lo = minX() + 70 * scale;
+    const hi = maxX() - 70 * scale;
+    // not right under the cat's nose: it is more fun to watch it run there
+    let x = rand(lo, hi);
+    for (let i = 0; i < 10 && Math.abs(x - cat.x) < 280 * scale; i++) x = rand(lo, hi);
+    food = { x, fill: 1, t: 0, emptyT: 0 };
+    syncBowl();
+    if (cat.state === 'sleep' || cat.state === 'drowsy') go('wake');
+  }
+
+  let bowlKey = '';
+  function syncBowl() {
+    if (!movable) {
+      dirty = true; // drawn on the full-screen canvas
+      return;
+    }
+    if (!food) {
+      if (bowlKey !== 'hidden') {
+        bowlKey = 'hidden';
+        api.bowl({ show: false, x: 0, y: 0, w: 0, h: 0, fill: 0, scale });
+      }
+      return;
+    }
+    const w = Math.ceil(80 * scale) + 8;
+    const h = Math.ceil(56 * scale) + 8;
+    // the page draws the bowl's bottom 4px above the window's bottom edge
+    const b = { show: true, x: Math.round(food.x - w / 2), y: Math.round(world.floor + 5 - h), w, h, fill: Math.round(food.fill * 20) / 20, scale };
+    const key = JSON.stringify(b);
+    if (key !== bowlKey) {
+      bowlKey = key;
+      api.bowl(b);
+    }
   }
 
   // ------------------------------------------------------------ states
@@ -199,6 +285,10 @@
   // Pick something to do, like a cat would: mostly lazing about.
   function decide() {
     if (cat.energy < 0.22) return go('drowsy');
+    if (cat.hunger > 0.75 && !food && chance(0.3)) {
+      say(pick(['Πεινάω...', 'Νιάου... φαΐ;', 'mrrp? μπολάκι;']));
+      return go('sit');
+    }
     const options = [
       ['idle', 18],
       ['sit', 16],
@@ -410,9 +500,64 @@
     wake: {
       enter() {
         cat.vx = 0;
-        setAnim('sit', [[5, 600], [3, 500], [0, 500]], false, () => go('stretch'));
+        // woken by the smell of food: no time for a stretch
+        setAnim('sit', [[5, 600], [3, 500], [0, 500]], false, () => go(hasFood() ? 'toFood' : 'stretch'));
       },
       update() {},
+    },
+
+    // Off to the bowl, stopping with the mouth right above it.
+    toFood: {
+      enter(st) {
+        if (!hasFood()) return go('idle');
+        let side = cat.x < food.x ? -1 : 1;
+        let t = food.x + side * mouthX();
+        if (t < minX() || t > maxX()) {
+          side = -side;
+          t = food.x + side * mouthX();
+        }
+        st.target = clamp(t, minX(), maxX());
+        const dx = st.target - cat.x;
+        if (Math.abs(dx) < 4) return go('eat');
+        face(dx);
+        bang();
+        const far = Math.abs(dx) > 160 * scale;
+        setAnim(far ? 'run' : 'walk', far ? SEQ.run : SEQ.walk);
+        st.speed = far ? speed.run() * 1.1 : speed.walk() * 1.4;
+      },
+      update(st, dt) {
+        if (!hasFood()) return go('idle');
+        moveToward(st, dt, st.speed, 900 * scale, () => go('eat'));
+      },
+    },
+
+    eat: {
+      enter(st) {
+        if (!hasFood()) return go('idle');
+        cat.vx = 0;
+        face(food.x - cat.x);
+        st.nom = 0.8;
+        if (sprites.eat) setAnim('eat', SEQ.eat(), true);
+        else setAnim('stretch', SEQ.eatFallback);
+      },
+      update(st, dt) {
+        if (!hasFood()) return;
+        food.fill = Math.max(0, food.fill - dt / EAT_TIME);
+        cat.hunger = Math.max(0, cat.hunger - dt / EAT_TIME);
+        cat.energy = Math.min(1, cat.energy + dt * 0.01);
+        st.nom -= dt;
+        if (st.nom <= 0) {
+          say(pick(['nom', 'nom nom', '*κρατς*', 'μμμ']));
+          st.nom = rand(1.6, 2.6);
+        }
+        syncBowl();
+        if (food.fill <= 0) {
+          heart(3);
+          say(pick(['prrr ♥', 'Μιάου ♥', '*γλείφεται*']));
+          // a full belly makes a cat sleepy
+          go(cat.energy < 0.5 || chance(0.3) ? 'drowsy' : 'sit');
+        }
+      },
     },
 
     // Follow the mouse cursor along the floor; pounce when it is in reach.
@@ -586,7 +731,7 @@
   function considerChase(dt) {
     cat.chaseCooldown -= dt;
     interestTimer -= dt;
-    if (!chaseEnabled || interestTimer > 0) return;
+    if (!chaseEnabled || interestTimer > 0 || hasFood()) return;
     interestTimer = 0.5;
     if (cat.chaseCooldown > 0) return;
     if (!['idle', 'sit', 'walk', 'play'].includes(cat.state)) return;
@@ -602,8 +747,8 @@
   function hitTest(px, py) {
     const sp = sprites[cat.anim];
     if (!sp) return false;
-    const left = cat.x - (sp.w * scale) / 2;
-    const top = cat.y - sp.h * scale;
+    const left = drawX() - (sp.w * scale) / 2;
+    const top = drawY() - sp.h * scale;
     for (const [ox, oy] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) {
       let fx = (px + ox - left) / scale;
       const fy = (py + oy - top) / scale;
@@ -646,28 +791,50 @@
   // the main process sends the cursor even when it is over other windows
   api.onCursor((p) => trackMouse(p.x, p.y));
 
+  // Pointer position in world coordinates. A moving window's client
+  // coordinates shift under the cursor, so use the screen position there.
+  const pt = (e) => (movable ? { x: e.screenX, y: e.screenY } : { x: e.clientX, y: e.clientY });
+
   window.addEventListener('pointermove', (e) => {
-    trackMouse(e.clientX, e.clientY);
+    const p = pt(e);
+    trackMouse(p.x, p.y);
     if (pressed) {
-      if (cat.state !== 'held' && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) go('held');
+      if (cat.state !== 'held' && Math.hypot(p.x - pressed.x, p.y - pressed.y) > 6) go('held');
       return;
     }
-    setIgnore(!hitTest(e.clientX, e.clientY));
+    setIgnore(!hitTest(p.x, p.y));
   });
 
   window.addEventListener('pointerdown', (e) => {
-    trackMouse(e.clientX, e.clientY);
-    if (e.button !== 0 || !hitTest(e.clientX, e.clientY)) return;
-    pressed = { x: e.clientX, y: e.clientY, offX: cat.x - e.clientX, offY: cat.y - e.clientY, touch: e.pointerType === 'touch' };
+    const p = pt(e);
+    trackMouse(p.x, p.y);
+    if (e.button !== 0 || !hitTest(p.x, p.y)) return;
+    pressed = { x: p.x, y: p.y, offX: cat.x - p.x, offY: cat.y - p.y, touch: e.pointerType === 'touch' };
+    // keep getting the pointer while it is dragged off the (small) window
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {}
     document.body.classList.add('dragging');
   });
 
   // the button went up somewhere we could not see it: drop the cat
-  document.addEventListener('mouseleave', () => pressed && release(mouse.x, mouse.y, false));
+  if (!movable) document.addEventListener('mouseleave', () => pressed && release(mouse.x, mouse.y, false));
+  canvas.addEventListener('lostpointercapture', () => pressed && release(mouse.x, mouse.y, false));
   window.addEventListener('blur', () => pressed && release(mouse.x, mouse.y, false));
 
+  // Right click on the cat: the host's menu (the tray menu), never the
+  // browser's own ("Save image as" for the canvas).
+  window.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const p = pt(e);
+    if (api.menu && hitTest(p.x, p.y)) api.menu();
+  });
+  // no Ctrl+wheel zooming of the page under the cursor
+  window.addEventListener('wheel', (e) => e.ctrlKey && e.preventDefault(), { passive: false });
+
   window.addEventListener('pointerup', (e) => {
-    if (pressed) release(e.clientX, e.clientY, true);
+    const p = pt(e);
+    if (pressed) release(p.x, p.y, true);
   });
 
   function release(x, y, canClick) {
@@ -696,7 +863,8 @@
       say(pick(['zzz... ;(', 'mrrr...', '*χασμουρητό*']));
       return go('wake');
     }
-    if (['jump', 'fall', 'held', 'turn'].includes(cat.state)) return;
+    if (cat.state === 'eat') return heart(); // busy, but happy to be petted
+    if (['jump', 'fall', 'held', 'turn', 'toFood'].includes(cat.state)) return;
     if (clicks.length >= 3 && cat.energy > 0.25) {
       clicks = [];
       say('!!!');
@@ -717,18 +885,24 @@
     world.w = g.width;
     world.h = g.height;
     world.floor = g.floor;
-    resize();
-    if (!['jump', 'fall', 'held'].includes(cat.state)) cat.y = world.floor;
+    if (cat.state && !['jump', 'fall', 'held'].includes(cat.state)) cat.y = world.floor;
     cat.x = clamp(cat.x, minX(), maxX());
+    if (food) food.x = clamp(food.x, minX(), maxX());
+    updateView();
+    syncBowl();
+    gotGeometry();
   });
 
   api.onSettings((s) => {
     scale = s.scale;
     chaseEnabled = s.chase;
     dirty = true;
+    syncBowl();
   });
 
   api.onCommand((c) => {
+    if (!cat.state) return; // not on the screen yet
+    if (c === 'feed') return feed();
     if (cat.state === 'held') return;
     if (c === 'sleep') go('drowsy');
     else if (c === 'wake') go(cat.state === 'sleep' ? 'wake' : 'stretch');
@@ -754,6 +928,22 @@
 
     // gentle constant tiredness; sleeping restores it
     if (cat.state !== 'sleep') cat.energy = Math.max(0, cat.energy - dt * 0.0016);
+    // hungry again about half an hour after a full meal
+    if (cat.state !== 'eat') cat.hunger = Math.min(1, cat.hunger + dt / 1800);
+
+    if (food) {
+      food.t += dt;
+      if (food.fill <= 0) {
+        // the empty bowl stays a moment, then goes away
+        food.emptyT += dt;
+        if (food.emptyT > 4) {
+          food = null;
+          syncBowl();
+        }
+      } else if (food.t > 0.7 && ['idle', 'sit', 'walk', 'run', 'play', 'chase', 'pet', 'drowsy'].includes(cat.state)) {
+        go('toFood');
+      }
+    }
 
     // petting: the cursor resting on a cat that is not busy
     // on a touch screen there is no hover: a finger resting on the cat pets it
@@ -789,14 +979,19 @@
 
   function draw() {
     const sp = sprites[cat.anim];
-    const key = `${cat.anim}|${cat.frame}|${Math.round(cat.x)}|${Math.round(cat.y)}|${cat.facing}|${cat.angle.toFixed(2)}|${scale}|${particles.length}`;
+    // positions relative to the window: a window that moves with the cat
+    // does not need a repaint, only a new frame of the animation does
+    const cx = drawX();
+    const cy = drawY();
+    const bowl = !movable && food ? Math.round(food.fill * 20) : -1;
+    const key = `${cat.anim}|${cat.frame}|${Math.round(cx - view.x)}|${Math.round(cy - view.y)}|${cat.facing}|${cat.angle.toFixed(2)}|${scale}|${particles.length}|${bowl}`;
     if (!dirty && key === lastKey && particles.length === 0) return; // nothing changed: no repaint
     lastKey = key;
     dirty = false;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -view.x * dpr, -view.y * dpr);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
@@ -805,7 +1000,7 @@
     ctx.save();
     // sleeping cats sink into the taskbar a little
     const sink = cat.state === 'sleep' ? 2 * scale : 0;
-    ctx.translate(cat.x, cat.y + sink - h / 2);
+    ctx.translate(cx, cy + sink - h / 2);
     if (cat.angle) {
       ctx.translate(0, -h / 2);
       ctx.rotate(cat.angle);
@@ -814,6 +1009,9 @@
     ctx.scale(cat.facing, 1);
     ctx.drawImage(sp.img, cat.frame * sp.w, 0, sp.w, sp.h, -w / 2, -h / 2, w, h);
     ctx.restore();
+
+    // the bowl goes in front of the cat, so the cat eats out of it
+    if (!movable && food) window.drawBowl(ctx, food.x, world.floor + 1, scale, food.fill);
 
     for (const p of particles) drawParticle(p);
   }
@@ -867,14 +1065,20 @@
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     update(dt);
+    updateView();
     draw();
     requestAnimationFrame(frame);
   }
 
   // Lets the dev page and tests poke at the cat.
-  window.__cat = { cat, go, world, mouse, particles };
+  window.__cat = { cat, go, world, mouse, particles, view, feed, get food() { return food; } };
 
-  loadSprites().then(() => {
+  // The cat enters only once it knows the screen it lives on.
+  let gotGeometry;
+  const geometryReady = new Promise((resolve) => (gotGeometry = resolve));
+
+  Promise.all([loadSprites(), geometryReady]).then(() => {
+    updateView();
     resize();
     cat.y = world.floor;
     go('enter');
@@ -914,7 +1118,7 @@
       'κάνε κλικ πάνω της, άφησε το ποντίκι ακίνητο πάνω της για χάδι, ή σύρε την και πέτα την. Στα Windows τρέχει ως διάφανο παράθυρο πάνω από όλα.';
     const bar = document.createElement('div');
     bar.className = 'bar';
-    for (const [label, cmd] of [['Έλα εδώ', 'come'], ['Ύπνος', 'sleep'], ['Ξύπνα', 'wake'], ['Παιχνίδι', 'play']]) {
+    for (const [label, cmd] of [['Έλα εδώ', 'come'], ['Τάισμα', 'feed'], ['Ύπνος', 'sleep'], ['Ξύπνα', 'wake'], ['Παιχνίδι', 'play']]) {
       const btn = document.createElement('button');
       btn.textContent = label;
       btn.onclick = () => handlers.command && handlers.command(cmd);

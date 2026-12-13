@@ -1,12 +1,14 @@
 {
   "name": "paidi",
   "productName": "Paidi",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A little cat that lives on your Windows desktop",
   "main": "app/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
+    "tauri:dev": "tauri dev",
+    "portable": "tauri build && node tools/copy-portable.js",
     "sprites": "python3 tools/extract_frames.py",
     "dist": "electron-builder --win portable nsis --x64 --publish never",
     "dist:zip": "electron-builder --win zip --x64"
@@ -36,6 +38,7 @@
     }
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   }

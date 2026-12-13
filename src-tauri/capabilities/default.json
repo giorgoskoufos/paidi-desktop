@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The cat and bowl pages: talk to the shell and receive its events.",
+  "windows": ["cat", "bowl"],
+  "permissions": ["core:default"]
+}

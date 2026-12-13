@@ -18,6 +18,7 @@ let settings = { ...DEFAULTS };
 let settingsFile;
 let win = null;
 let tray = null;
+let trayMenu = null;
 
 function loadSettings() {
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
@@ -132,36 +133,36 @@ function buildTrayMenu() {
     checked: Math.abs(settings.scale - value) < 0.01,
     click: () => setSetting('scale', value),
   });
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Paidi 🐾', enabled: false },
-      { type: 'separator' },
-      { label: 'Έλα εδώ', click: () => command('come') },
-      { label: 'Ώρα για ύπνο', click: () => command('sleep') },
-      { label: 'Ξύπνα', click: () => command('wake') },
-      { label: 'Παιχνίδι', click: () => command('play') },
-      { type: 'separator' },
-      {
-        label: 'Κυνηγάει το ποντίκι',
-        type: 'checkbox',
-        checked: settings.chase,
-        click: (item) => setSetting('chase', item.checked),
-      },
-      {
-        label: 'Μέγεθος',
-        submenu: [size('Μικρό', 0.5), size('Μεσαίο', 0.7), size('Μεγάλο', 0.9), size('Πολύ μεγάλο', 1.2)],
-      },
-      {
-        label: 'Ξεκινά με τα Windows',
-        type: 'checkbox',
-        checked: settings.startup,
-        enabled: app.isPackaged,
-        click: (item) => setSetting('startup', item.checked),
-      },
-      { type: 'separator' },
-      { label: 'Έξοδος', click: () => app.quit() },
-    ])
-  );
+  trayMenu = Menu.buildFromTemplate([
+    { label: 'Paidi 🐾', enabled: false },
+    { type: 'separator' },
+    { label: 'Έλα εδώ', click: () => command('come') },
+    { label: 'Τάισμα', click: () => command('feed') },
+    { label: 'Ώρα για ύπνο', click: () => command('sleep') },
+    { label: 'Ξύπνα', click: () => command('wake') },
+    { label: 'Παιχνίδι', click: () => command('play') },
+    { type: 'separator' },
+    {
+      label: 'Κυνηγάει το ποντίκι',
+      type: 'checkbox',
+      checked: settings.chase,
+      click: (item) => setSetting('chase', item.checked),
+    },
+    {
+      label: 'Μέγεθος',
+      submenu: [size('Μικρό', 0.5), size('Μεσαίο', 0.7), size('Μεγάλο', 0.9), size('Πολύ μεγάλο', 1.2)],
+    },
+    {
+      label: 'Ξεκινά με τα Windows',
+      type: 'checkbox',
+      checked: settings.startup,
+      enabled: app.isPackaged,
+      click: (item) => setSetting('startup', item.checked),
+    },
+    { type: 'separator' },
+    { label: 'Έξοδος', click: () => app.quit() },
+  ]);
+  tray.setContextMenu(trayMenu);
 }
 
 function createTray() {
@@ -171,6 +172,11 @@ function createTray() {
   tray.on('click', () => command('come'));
   buildTrayMenu();
 }
+
+// right click on the cat: the tray menu at the cursor
+ipcMain.on('menu', () => {
+  if (win && trayMenu) trayMenu.popup({ window: win });
+});
 
 ipcMain.on('mouse-ignore', (_e, ignore) => {
   if (win) win.setIgnoreMouseEvents(ignore, { forward: true });

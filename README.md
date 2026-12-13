@@ -3,10 +3,20 @@
 Μια μικρή γάτα που ζει στην επιφάνεια εργασίας των Windows. Περπατάει, τρέχει,
 πηδάει, τεντώνεται, παίζει, κοιμάται πάνω στη γραμμή εργασιών και κυνηγάει το
 ποντίκι. Κλικ πάνω της = αντιδρά, ποντίκι ακίνητο πάνω της = χάδι, σύρσιμο = τη
-σηκώνεις και την πετάς.
+σηκώνεις και την πετάς. Από το tray την ταΐζεις: εμφανίζεται ένα μπολάκι στη
+γραμμή εργασιών και η γάτα τρέχει να φάει.
+
+Υπάρχουν δύο «κελύφη» για την ίδια γάτα (`app/`): **Tauri** (`src-tauri/`,
+portable exe ~4,4 MB) και **Electron** (`app/main.js`, ~115 MB). Σύγκριση στο
+`docs/DECISIONS.md`.
 
 ## Πώς δουλεύει
 
+- **Tauri** (`src-tauri/src/main.rs`): ένα μικρό διάφανο παράθυρο, όσο η γάτα,
+  που μετακινείται μαζί της, και ένα δεύτερο για το μπολάκι, που υπάρχει μόνο
+  όσο υπάρχει φαγητό. Δεν παίρνουν focus (`focusable: false`). Ένα thread στέλνει
+  τη θέση του κέρσορα στη σελίδα (~40 Hz), γιατί όσο περνάνε τα κλικ η σελίδα δεν
+  βλέπει το ποντίκι. Η γέφυρα προς το `cat.js` είναι το `app/tauri-bridge.js`.
 - **Electron**: ένα διάφανο, χωρίς πλαίσιο, always-on-top παράθυρο σε όλη την
   κύρια οθόνη (`app/main.js`). Δεν παίρνει ποτέ focus, δεν φαίνεται στη γραμμή
   εργασιών, και τα κλικ περνάνε από μέσα του (`setIgnoreMouseEvents`). Μόνο όταν
@@ -15,7 +25,7 @@
 - Η συμπεριφορά (`app/cat.js`) είναι μια state machine: idle, sit, walk, run,
   hop/jump, play, stretch, drowsy → sleep → wake, chase (κυνήγι ποντικιού με
   πήδημα), pet, held, fall. Η «ενέργεια» πέφτει με τον χρόνο και η γάτα κοιμάται.
-- Εικονίδιο στο system tray: Έλα εδώ, Ύπνος, Ξύπνα, Παιχνίδι, μέγεθος,
+- Εικονίδιο στο system tray: Έλα εδώ, Τάισμα, Ύπνος, Ξύπνα, Παιχνίδι, μέγεθος,
   κυνήγι on/off, εκκίνηση με τα Windows, έξοδος.
 
 ## Sprites
@@ -30,18 +40,35 @@ npm run sprites
 
 ## Τρέξιμο / build
 
+Tauri (θέλει Rust και Visual Studio Build Tools με C++):
+
+```bash
+npm install
+npm run tauri:dev   # τρέχει την εφαρμογή
+npm run portable    # dist/Paidi-x.y.z-portable.exe: ένα αρχείο, χωρίς εγκατάσταση
+```
+
+Το portable exe θέλει μόνο το WebView2, που υπάρχει ήδη στα Windows 10/11. Οι
+ρυθμίσεις μπαίνουν στο `%APPDATA%\dev.koufos.paidi\settings.json`. Με
+`Paidi.exe --feed` (ή `--sleep`, `--wake`, `--play`, `--come`) στέλνεις εντολή
+στη γάτα που ήδη τρέχει.
+
+Electron:
+
 ```bash
 npm install
 npm start        # τρέχει την εφαρμογή (σε Windows)
 npm run dist     # dist/Paidi-x.y.z-portable.exe και Paidi-x.y.z-setup.exe (σε Windows)
 ```
 
-Το `.exe` χτίζεται αυτόματα από το GitHub Actions σε Windows runner σε κάθε push
-(`.github/workflows/build-windows.yml`): Actions → τελευταίο run → Artifacts →
-`Paidi-windows`.
+Το portable `.exe` (Tauri) χτίζεται αυτόματα από το GitHub Actions σε Windows
+runner σε κάθε push (`.github/workflows/build-windows.yml`): Actions → τελευταίο
+run → Artifacts → `Paidi-windows`. Το Electron δεν χτίζεται πια στο CI.
 
-- `Paidi-…-portable.exe`: ένα αρχείο, διπλό κλικ και τρέχει.
-- `Paidi-…-setup.exe`: εγκατάσταση με συντόμευση.
+**Έκδοση.** Το version είναι αυτό του `package.json`, που το διαβάζει και το
+`tauri.conf.json`. Για release: αλλάζεις το version στο `package.json`, κάνεις
+commit, και σπρώχνεις tag `vX.Y.Z` με τον ίδιο αριθμό. Το CI βγάζει GitHub
+release με το exe, και αποτυγχάνει αν το tag δεν ταιριάζει με το `package.json`.
 
 Τα Windows SmartScreen θα πουν «άγνωστος εκδότης» γιατί το exe δεν είναι
 υπογεγραμμένο: «Περισσότερες πληροφορίες» → «Εκτέλεση».

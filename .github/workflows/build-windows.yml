@@ -1,5 +1,8 @@
 name: Build Windows exe
 
+# Every push builds the portable exe (Tauri) as an artifact. A tag vX.Y.Z also
+# publishes it as a GitHub release; the tag must match package.json's version,
+# which is the app's version (tauri.conf.json reads it from there).
 on:
   push:
     branches: ['**']
@@ -9,17 +12,48 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write # for the release on tags
+    env:
+      # Electron is still a devDependency but is not built here
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
       - run: npm ci
-      - run: npm run dist
+
+      - name: Tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - run: npm run portable
+
       - uses: actions/upload-artifact@v4
         with:
           name: Paidi-windows
-          path: |
-            dist/*.exe
+          path: dist/*.exe
           if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+          generate_release_notes: true
