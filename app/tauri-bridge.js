@@ -28,6 +28,9 @@
     setIgnoreMouse: (ignore) => call('set_ignore', { ignore }),
     // move/resize this window; x, y, w, h in world (screen) DIPs
     place: (r) => call('place', { label: 'cat', x: r.x, y: r.y, w: r.w, h: r.h }),
+    // the cat was dropped: if the cursor is on another screen, that one
+    // becomes home; resolves to { geometry, x, y, bowlX } or null
+    adopt: (a) => call('adopt', { x: a.x, y: a.y, bowlX: a.bowlX }),
     // the tray menu, at the cursor (right click on the cat)
     menu: () => call('menu'),
     // show, move or hide the food bowl window

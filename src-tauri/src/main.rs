@@ -32,11 +32,13 @@ struct Settings {
     scale: f64,
     chase: bool,
     startup: bool,
+    /// The cat's home screen (device name); None = the primary screen.
+    monitor: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { scale: 0.7, chase: true, startup: false }
+        Self { scale: 0.7, chase: true, startup: false, monitor: None }
     }
 }
 
@@ -116,6 +118,40 @@ fn set_ignore(app: AppHandle, ignore: bool) {
         // when this rewrites the window's extended style
         let _ = w.set_ignore_cursor_events(ignore);
     }
+}
+
+/// The cat was let go after a drag. If the cursor is on another screen now,
+/// that screen becomes the cat's home: it is remembered, and the page gets
+/// its geometry with the cat's feet (x, y) and the bowl (bowl_x) converted
+/// to it. Null: still the same screen.
+#[tauri::command]
+fn adopt(app: AppHandle, x: f64, y: f64, bowl_x: Option<f64>) -> Value {
+    let state = app.state::<AppState>();
+    // held for the whole switch, so the watcher cannot put the old screen back
+    let mut geo = state.geometry.lock().unwrap();
+    let old = *geo;
+    let (cx, cy) = win::cursor();
+    let (new, name) = win::at(cx, cy);
+    if (new.ox, new.oy) == (old.ox, old.oy) {
+        return Value::Null;
+    }
+    let primary = win::primary().1;
+    update_settings(&app, |s| s.monitor = if name == primary { None } else { Some(name) });
+    *geo = new;
+    // old screen's DIPs -> physical pixels -> new screen's DIPs
+    let to_new = |x: f64, y: f64| {
+        (
+            (old.ox as f64 + x * old.sf - new.ox as f64) / new.sf,
+            (old.oy as f64 + y * old.sf - new.oy as f64) / new.sf,
+        )
+    };
+    let (nx, ny) = to_new(x, y);
+    json!({
+        "geometry": geometry_json(&new),
+        "x": nx,
+        "y": ny,
+        "bowlX": bowl_x.map(|b| to_new(b, 0.0).0),
+    })
 }
 
 #[tauri::command]
@@ -305,22 +341,27 @@ fn spawn_watcher(app: AppHandle) {
         let mut last = (i32::MIN, i32::MIN);
         let mut tick: u32 = 0;
         loop {
-            thread::sleep(Duration::from_millis(25));
+            // ~60 Hz: the page also follows the cursor with this while
+            // the cat is dragged
+            thread::sleep(Duration::from_millis(16));
             tick = tick.wrapping_add(1);
             let state = app.state::<AppState>();
-            let mut g = *state.geometry.lock().unwrap();
 
-            // every 2 s: resolution, scaling or taskbar changed?
-            if tick % 80 == 0 {
-                let now = win::primary();
-                if now != g {
-                    *state.geometry.lock().unwrap() = now;
-                    g = now;
-                    let _ = app.emit_to("cat", "geometry", geometry_json(&g));
+            // every 2 s: resolution, scaling or taskbar changed? Or the home
+            // screen was unplugged (then the cat moves to the primary one).
+            if tick % 120 == 0 {
+                let mut geo = state.geometry.lock().unwrap();
+                let name = state.settings.lock().unwrap().monitor.clone();
+                let now = win::home(name.as_deref()).0;
+                if now != *geo {
+                    *geo = now;
+                    drop(geo);
+                    let _ = app.emit_to("cat", "geometry", geometry_json(&now));
                 }
             }
+            let g = *state.geometry.lock().unwrap();
             // every 4 s: back on top (bowl last, so the cat eats out of it)
-            if tick % 160 == 0 {
+            if tick % 240 == 0 {
                 for label in ["cat", "bowl"] {
                     if let Some(h) = hwnd(&app, label) {
                         if win::is_visible(h) {
@@ -356,7 +397,7 @@ fn main() {
             let _ = app.emit_to("cat", "command", cmd);
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![init, log, menu, set_ignore, place, bowl, bowl_state])
+        .invoke_handler(tauri::generate_handler![init, log, menu, set_ignore, adopt, place, bowl, bowl_state])
         .setup(|app| {
             let handle = app.handle().clone();
             let file = app.path().app_config_dir()?.join("settings.json");
@@ -364,7 +405,7 @@ fn main() {
             app.manage(AppState {
                 settings: Mutex::new(settings.clone()),
                 file,
-                geometry: Mutex::new(win::primary()),
+                geometry: Mutex::new(win::home(settings.monitor.as_deref()).0),
                 menus: Mutex::new(None),
                 bowl: Mutex::new(json!({ "fill": 1.0, "scale": settings.scale })),
                 bowl_create: Mutex::new(()),

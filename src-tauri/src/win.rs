@@ -1,11 +1,14 @@
 //! The bits of Win32 the shell needs that Tauri does not cover the way we
 //! want: moving a window in one call, staying above the taskbar,
-//! the primary screen's work area, and the cursor position.
+//! the screens and their work areas, and the cursor position.
 
 use std::mem::{size_of, zeroed};
 use windows_sys::Win32::{
-    Foundation::{HWND, POINT},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY},
+    Foundation::{BOOL, HWND, LPARAM, POINT, RECT},
+    Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+        MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    },
     UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
     UI::WindowsAndMessaging::{
         GetCursorPos, IsWindowVisible, MessageBoxW, SetWindowPos, MB_ICONERROR, MB_OK, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -15,7 +18,7 @@ use windows_sys::Win32::{
 
 pub type Hwnd = HWND;
 
-/// The primary screen. `ox`, `oy` (its top-left corner) are physical pixels;
+/// A screen. `ox`, `oy` (its top-left corner) are physical pixels;
 /// `width`, `height` and `floor` (the top edge of the taskbar) are DIPs,
 /// the units the page works in.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,28 +31,63 @@ pub struct Geometry {
     pub floor: f64,
 }
 
-pub fn primary() -> Geometry {
+/// A screen's geometry and its Windows device name (`\\.\DISPLAY2`), which
+/// is how the cat's home screen is remembered.
+fn describe(mon: HMONITOR) -> (Geometry, String) {
     unsafe {
-        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut mi: MONITORINFO = zeroed();
-        mi.cbSize = size_of::<MONITORINFO>() as u32;
-        GetMonitorInfoW(mon, &mut mi);
+        let mut mi: MONITORINFOEXW = zeroed();
+        mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(mon, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO);
         let (mut dx, mut dy) = (96u32, 96u32);
         if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) != 0 {
             dx = 96;
         }
         let sf = dx as f64 / 96.0;
-        let r = mi.rcMonitor;
-        let w = mi.rcWork;
-        Geometry {
+        let r = mi.monitorInfo.rcMonitor;
+        let w = mi.monitorInfo.rcWork;
+        let len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+        let geometry = Geometry {
             ox: r.left,
             oy: r.top,
             sf,
             width: (r.right - r.left) as f64 / sf,
             height: (r.bottom - r.top) as f64 / sf,
             floor: (w.bottom - r.top) as f64 / sf,
+        };
+        (geometry, String::from_utf16_lossy(&mi.szDevice[..len]))
+    }
+}
+
+pub fn primary() -> (Geometry, String) {
+    describe(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })
+}
+
+/// The screen a point (physical pixels) is on, or the nearest one.
+pub fn at(x: i32, y: i32) -> (Geometry, String) {
+    describe(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// The screen with this device name; the primary one if it is not
+/// connected (or no name was saved).
+pub fn home(name: Option<&str>) -> (Geometry, String) {
+    if let Some(name) = name {
+        if let Some(found) = monitors().into_iter().map(describe).find(|(_, n)| n == name) {
+            return found;
         }
     }
+    primary()
+}
+
+fn monitors() -> Vec<HMONITOR> {
+    unsafe extern "system" fn each(mon: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        (*(data as *mut Vec<HMONITOR>)).push(mon);
+        1
+    }
+    let mut list: Vec<HMONITOR> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut list as *mut Vec<HMONITOR> as LPARAM);
+    }
+    list
 }
 
 /// Cursor position in physical pixels.

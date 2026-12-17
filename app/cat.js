@@ -656,7 +656,10 @@
         const vx = (nx - st.lastX) / Math.max(dt, 0.001);
         st.lastX = nx;
         cat.x = nx;
-        cat.y = Math.min(ny, world.floor);
+        // above the taskbar while on the home screen; on another screen
+        // (below or above this one) the cat goes wherever the cursor goes
+        const home = nx >= 0 && nx <= world.w && ny >= 0 && ny <= world.h;
+        cat.y = home ? Math.min(ny, world.floor) : ny;
         // dangle: tilt against the direction of movement, settle back slowly
         cat.angle += (clamp(-vx * 0.0009, -0.5, 0.5) - cat.angle) * Math.min(1, dt * 8);
         if (Math.abs(vx) > 30) face(-vx);
@@ -792,12 +795,18 @@
   api.onCursor((p) => trackMouse(p.x, p.y));
 
   // Pointer position in world coordinates. A moving window's client
-  // coordinates shift under the cursor, so use the screen position there.
-  const pt = (e) => (movable ? { x: e.screenX, y: e.screenY } : { x: e.clientX, y: e.clientY });
+  // coordinates shift under the cursor, and the browser's screenX/screenY
+  // do not line up with the home screen once that is not the primary one
+  // (or the screens have different scaling). So there the shell's cursor
+  // stream (onCursor, already in world coordinates) is the only source.
+  const pt = (e) => {
+    if (movable) return { x: mouse.x, y: mouse.y };
+    trackMouse(e.clientX, e.clientY);
+    return { x: e.clientX, y: e.clientY };
+  };
 
   window.addEventListener('pointermove', (e) => {
     const p = pt(e);
-    trackMouse(p.x, p.y);
     if (pressed) {
       if (cat.state !== 'held' && Math.hypot(p.x - pressed.x, p.y - pressed.y) > 6) go('held');
       return;
@@ -807,7 +816,6 @@
 
   window.addEventListener('pointerdown', (e) => {
     const p = pt(e);
-    trackMouse(p.x, p.y);
     if (e.button !== 0 || !hitTest(p.x, p.y)) return;
     pressed = { x: p.x, y: p.y, offX: cat.x - p.x, offY: cat.y - p.y, touch: e.pointerType === 'touch' };
     // keep getting the pointer while it is dragged off the (small) window
@@ -845,9 +853,29 @@
     document.body.classList.remove('dragging');
     if (wasHeld) {
       const v = sampleVelocity();
-      cat.vx = clamp(v.vx, -2500, 2500);
-      cat.vy = clamp(v.vy, -2500, 2500);
-      go('fall');
+      const vx = clamp(v.vx, -2500, 2500);
+      const vy = clamp(v.vy, -2500, 2500);
+      const drop = () => {
+        cat.vx = vx;
+        cat.vy = vy;
+        go('fall');
+      };
+      if (!api.adopt) return drop();
+      // Ask the shell whether the cursor is on another screen. Until it
+      // answers the cat stays where it was let go (held, with no pointer).
+      api
+        .adopt({ x: cat.x, y: cat.y, bowlX: food ? food.x : null })
+        .then((r) => {
+          if (r && r.geometry) {
+            cat.x = r.x;
+            cat.y = r.y;
+            if (food && r.bowlX != null) food.x = r.bowlX;
+            mouse.samples = [];
+            applyGeometry(r.geometry);
+          }
+        })
+        .finally(drop);
+      return;
     } else if (canClick && !wasPetting) {
       onClick();
     }
@@ -881,7 +909,9 @@
   }
 
   // ------------------------------------------------------ host messages
-  api.onGeometry((g) => {
+  api.onGeometry((g) => applyGeometry(g));
+
+  function applyGeometry(g) {
     world.w = g.width;
     world.h = g.height;
     world.floor = g.floor;
@@ -891,7 +921,7 @@
     updateView();
     syncBowl();
     gotGeometry();
-  });
+  }
 
   api.onSettings((s) => {
     scale = s.scale;
