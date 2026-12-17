@@ -1,6 +1,6 @@
 [package]
 name = "paidi"
-version = "1.1.0" # the app's version is package.json's (tauri.conf.json reads it)
+version = "1.2.0" # the app's version is package.json's (tauri.conf.json reads it)
 description = "A little cat that lives on your Windows desktop"
 edition = "2021"
 
